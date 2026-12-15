@@ -1,2 +1,3 @@
 -r ../requirements.txt
+dnspython==2.9.2
 flask==3.1.3
