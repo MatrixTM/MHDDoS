@@ -1,3 +1,4 @@
+from hmac import compare_digest
 from ipaddress import ip_address
 from json import dumps
 from logging import INFO, basicConfig, getLogger
@@ -6,13 +7,13 @@ from pathlib import Path
 from queue import Queue
 from re import compile
 from secrets import token_hex
-from socket import gethostbyname
+from socket import getaddrinfo
 from subprocess import PIPE, STDOUT, Popen, run
 from sys import executable, platform
 from threading import Lock, Thread
 from time import localtime, strftime, time
 from typing import Optional
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 from uuid import uuid4
 
 from flask import Flask, Response, jsonify, render_template, request
@@ -27,13 +28,7 @@ PYTHON_EXE = str(BASE_DIR / ".venv" / "Scripts" / "python.exe")
 if not path.exists(PYTHON_EXE):
     PYTHON_EXE = executable
 
-ALLOWED_LIST_FILES = {
-    "http.txt",
-    "socks4.txt",
-    "socks5.txt",
-    "proxies.txt",
-    "reflectors.txt",
-}
+_LIST_NAME_RE = compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.txt$")
 
 app = Flask(
     __name__,
@@ -98,34 +93,62 @@ ALL_METHODS = set(METHODS_L7 + METHODS_L4 + METHODS_AMP)
 
 VALID_SOCKS_TYPES = {0, 1, 4, 5, 6}
 
-_SAFE_HOSTNAME_RE = compile(
-    r"^(?:[a-zA-Z0-9](?:[a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$"
-    r"|^(?:\d{1,3}\.){3}\d{1,3}$"
-    r"|^\[?[0-9a-fA-F:]+]?$"
-)
+_SAFE_DOMAIN_RE = compile(r"^(?:[a-zA-Z0-9](?:[a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$")
 
 
 def _is_private_or_loopback(host: str) -> bool:
+    """Reject a host unless every address it resolves to is globally routable."""
     try:
-        addr = ip_address(host)
-        return addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_multicast
-    except ValueError:
-        pass
-    try:
-        resolved = gethostbyname(host)
-        addr = ip_address(resolved)
-        return addr.is_private or addr.is_loopback or addr.is_link_local
-    except Exception:
+        addresses = {entry[4][0] for entry in getaddrinfo(host, None)}
+    except OSError:
         return True
+    if not addresses:
+        return True
+    for raw_address in addresses:
+        try:
+            addr = ip_address(raw_address.split("%", 1)[0])
+        except ValueError:
+            return True
+        if not addr.is_global:
+            return True
+    return False
 
 
 def _validate_hostname(host: str) -> Optional[str]:
     host = host.strip().lstrip("[").rstrip("]")
     if not host or len(host) > 253:
         return None
-    if not _SAFE_HOSTNAME_RE.match(host):
+    try:
+        return str(ip_address(host))
+    except ValueError:
+        pass
+    if not _SAFE_DOMAIN_RE.match(host):
         return None
-    return host
+    return host.lower()
+
+
+def _parse_host_port(raw: str, default_port: int = 80) -> Optional[tuple[str, int]]:
+    """Parse a host or URL and return a validated (host, port) pair."""
+    value = raw.strip()
+    if not value:
+        return None
+    if "://" not in value:
+        value = "http://" + value
+    try:
+        parsed = urlparse(value)
+        if parsed.scheme.lower() not in ("http", "https"):
+            return None
+        if parsed.username or parsed.password:
+            return None
+        host = _validate_hostname(parsed.hostname or "")
+        if not host:
+            return None
+        port = parsed.port or default_port
+    except ValueError:
+        return None
+    if not 1 <= port <= 65535:
+        return None
+    return host, port
 
 
 def _validate_public_url(raw: str) -> Optional[str]:
@@ -137,10 +160,10 @@ def _validate_public_url(raw: str) -> Optional[str]:
         scheme = parsed.scheme.lower()
         if scheme not in ("http", "https"):
             return None
-        hostname = (parsed.hostname or "").lower()
-        if not hostname or not _SAFE_HOSTNAME_RE.match(hostname):
+        if parsed.username or parsed.password:
             return None
-        if _is_private_or_loopback(hostname):
+        hostname = _validate_hostname(parsed.hostname or "")
+        if not hostname or _is_private_or_loopback(hostname):
             return None
         port_part = f":{parsed.port}" if parsed.port else ""
         path_part = parsed.path if parsed.path else "/"
@@ -156,6 +179,12 @@ def _safe_int(value, default: int, lo: int, hi: int) -> int:
         return max(lo, min(hi, v))
     except (TypeError, ValueError):
         return default
+
+
+def _list_name(value, default: Optional[str]) -> Optional[str]:
+    """Return a bare .txt filename, or ``default`` for invalid input."""
+    candidate = Path(str(value or "").strip()).name
+    return candidate if _LIST_NAME_RE.match(candidate) else default
 
 
 def broadcast_log(line):
@@ -267,9 +296,12 @@ def get_files_info():
 @app.route("/api/attacks/start", methods=["POST"])
 def start_attack():
     data = request.get_json() or {}
-    layer = data.get("layer", "L7")
-    method = data.get("method", "").strip().upper()
-    target = data.get("target", "").strip()
+    layer = str(data.get("layer", "L7")).strip().upper()
+    method = str(data.get("method", "")).strip().upper()
+    target = str(data.get("target", "")).strip()
+
+    if layer not in {"L7", "L4", "AMP"}:
+        return jsonify({"success": False, "error": "Invalid layer."}), 400
 
     allowed_methods = {m: m for m in ALL_METHODS}
     safe_method = allowed_methods.get(method)
@@ -285,11 +317,15 @@ def start_attack():
             return jsonify({"success": False, "error": "Invalid or non-public target URL."}), 400
         target = validated_target
     else:
-        raw_host = target.replace("https://", "").replace("http://", "").split("/")[0].split(":")[0]
-        validated_host = _validate_hostname(raw_host)
-        if not validated_host:
+        parsed_target = _parse_host_port(target)
+        if not parsed_target:
             return jsonify({"success": False, "error": "Invalid target hostname or IP."}), 400
-        target = validated_host
+        target_host, target_port = parsed_target
+        target = (
+            f"[{target_host}]:{target_port}"
+            if ":" in target_host
+            else f"{target_host}:{target_port}"
+        )
 
     threads = _safe_int(data.get("threads", 100), 100, 1, 2000)
     duration = _safe_int(data.get("duration", 60), 60, 1, 86400)
@@ -302,22 +338,19 @@ def start_attack():
         if socks_type not in VALID_SOCKS_TYPES:
             socks_type = 0
         rpc = _safe_int(data.get("rpc", 10), 10, 1, 10000)
-        proxylist_candidate = Path(data.get("proxylist", "http.txt").strip() or "http.txt").name
-        proxylist = proxylist_candidate if proxylist_candidate in ALLOWED_LIST_FILES else "http.txt"
+        proxylist = _list_name(data.get("proxylist", "http.txt"), "http.txt")
         attack_args.extend([str(socks_type), str(threads), proxylist, str(rpc), str(duration)])
     else:
         attack_args.extend([str(threads), str(duration)])
         if method in METHODS_AMP:
-            amp_candidate = Path(data.get("reflector", "").strip()).name
-            amp_file = amp_candidate if amp_candidate in ALLOWED_LIST_FILES else None
+            amp_file = _list_name(data.get("reflector", ""), None)
             if amp_file is not None:
                 attack_args.append(amp_file)
         else:
             proxy_type = _safe_int(data.get("socks_type", 0), 0, 0, 6)
             if proxy_type not in VALID_SOCKS_TYPES:
                 proxy_type = 0
-            proxy_candidate = Path(data.get("proxylist", "").strip()).name
-            proxy_file = proxy_candidate if proxy_candidate in ALLOWED_LIST_FILES else None
+            proxy_file = _list_name(data.get("proxylist", ""), None)
             if proxy_file is not None:
                 attack_args.extend([str(proxy_type), proxy_file])
 
@@ -428,14 +461,14 @@ def stop_attack():
 @app.route("/api/tools/ping", methods=["POST"])
 def tool_ping():
     data = request.get_json() or {}
-    raw = data.get("target", "").strip()
+    raw = str(data.get("target", "")).strip()
     if not raw:
         return jsonify({"success": False, "error": "Target host is required."}), 400
 
-    host = raw.replace("https://", "").replace("http://", "").split("/")[0]
-    host = _validate_hostname(host)
-    if not host:
+    parsed_target = _parse_host_port(raw)
+    if not parsed_target:
         return jsonify({"success": False, "error": "Invalid hostname."}), 400
+    host = parsed_target[0]
 
     try:
         try:
@@ -484,7 +517,9 @@ except ImportError:
 
 WEB_HOST = getenv("WEB_HOST", "127.0.0.1")
 WEB_PORT = int(getenv("WEB_PORT", "5000"))
-JWT_SECRET_KEY = getenv("JWT_SECRET") or getenv("PANEL_SECRET") or token_hex(64)
+PANEL_SECRET = getenv("PANEL_SECRET") or getenv("JWT_SECRET")
+JWT_SECRET_KEY = getenv("JWT_SECRET") or PANEL_SECRET or token_hex(64)
+AUTH_COOKIE = "mhddos_token"
 
 
 def create_jwt_token(payload: dict) -> str:
@@ -500,8 +535,40 @@ def verify_jwt_token(token: str) -> Optional[dict]:
         return None
 
 
-@app.route("/api/auth/token", methods=["POST", "GET"])
+def _request_token() -> str:
+    return (
+        request.headers.get("X-API-Key")
+        or request.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+        or request.cookies.get(AUTH_COOKIE)
+        or ""
+    )
+
+
+def _is_loopback_request() -> bool:
+    return request.remote_addr in {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
+
+
+@app.route("/api/auth/token", methods=["POST"])
 def auth_token():
+    if PANEL_SECRET:
+        data = request.get_json(silent=True) or {}
+        provided = request.headers.get("X-Panel-Secret") or str(data.get("secret", ""))
+        if not provided or not compare_digest(
+            provided.encode("utf-8"), PANEL_SECRET.encode("utf-8")
+        ):
+            return jsonify({"success": False, "error": "Invalid panel secret."}), 401
+    elif not _is_loopback_request():
+        return (
+            jsonify(
+                {
+                    "success": False,
+                    "error": "Token bootstrap is limited to localhost. "
+                    "Set PANEL_SECRET or JWT_SECRET for remote access.",
+                }
+            ),
+            403,
+        )
+
     payload = {
         "sub": "admin",
         "role": "admin",
@@ -509,17 +576,21 @@ def auth_token():
         "exp": int(time()) + 86400,
     }
     token = create_jwt_token(payload)
-    return jsonify({"success": True, "token": token, "expires_in": 86400})
+    response = jsonify({"success": True, "token": token, "expires_in": 86400})
+    response.set_cookie(
+        AUTH_COOKIE,
+        token,
+        max_age=86400,
+        httponly=True,
+        samesite="Strict",
+        path="/",
+    )
+    return response
 
 
 @app.route("/api/auth/verify", methods=["GET"])
 def auth_verify():
-    token = (
-        request.headers.get("X-API-Key")
-        or request.args.get("token")
-        or request.headers.get("Authorization", "").replace("Bearer ", "")
-    )
-    payload = verify_jwt_token(token)
+    payload = verify_jwt_token(_request_token())
     if payload:
         return jsonify({"valid": True, "user": payload})
     return jsonify({"valid": False, "error": "Invalid or expired JWT token"}), 401
@@ -528,31 +599,21 @@ def auth_verify():
 @app.before_request
 def check_auth():
     pth = request.path
-    if (
-        pth in ("/", "/index.html")
-        or pth.startswith("/api/auth/")
-        or pth.startswith("/public/")
-        or pth.startswith("/static/")
-        or pth.startswith("/web/static/")
-        or pth.startswith("/locales/")
-        or pth == "/favicon.ico"
-        or pth.endswith(".css")
-        or pth.endswith(".js")
-        or pth.endswith(".png")
-        or pth.endswith(".svg")
-    ):
-        return None
-    if not pth.startswith("/api/"):
+    if not pth.startswith("/api/") or pth.startswith("/api/auth/"):
         return None
 
-    token = (
-        request.headers.get("X-API-Key")
-        or request.args.get("token")
-        or request.headers.get("Authorization", "").replace("Bearer ", "")
-    )
-    if verify_jwt_token(token):
+    if verify_jwt_token(_request_token()):
         return None
     return jsonify({"success": False, "error": "Unauthorized: Invalid or expired JWT token."}), 401
+
+
+@app.after_request
+def add_security_headers(response):
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+    return response
 
 
 @app.route("/api/tools/check", methods=["POST"])
@@ -603,15 +664,15 @@ def tool_info():
     if not raw:
         return jsonify({"success": False, "error": "Domain or IP is required."}), 400
 
-    host = raw.replace("https://", "").replace("http://", "").split("/")[0]
-    host = _validate_hostname(host)
-    if not host:
+    parsed_target = _parse_host_port(raw)
+    if not parsed_target:
         return jsonify({"success": False, "error": "Invalid hostname or IP."}), 400
+    host = parsed_target[0]
 
     try:
         import requests as req_lib
 
-        resp = req_lib.get(f"https://ipwhois.app/json/{host}", timeout=8)
+        resp = req_lib.get(f"https://ipwhois.app/json/{quote(host, safe='')}", timeout=8)
         info = resp.json()
         return jsonify(
             {
@@ -640,10 +701,10 @@ def tool_dns():
     if not raw:
         return jsonify({"success": False, "error": "Domain is required."}), 400
 
-    domain = raw.replace("https://", "").replace("http://", "").split("/")[0]
-    domain = _validate_hostname(domain)
-    if not domain:
+    parsed_target = _parse_host_port(raw)
+    if not parsed_target:
         return jsonify({"success": False, "error": "Invalid domain."}), 400
+    domain = parsed_target[0]
 
     records = {}
     try:
@@ -698,5 +759,10 @@ if __name__ == "__main__":
         "--port", type=int, default=WEB_PORT, help="Port to listen on (default: 5000)"
     )
     args = parser.parse_args()
+
+    if args.host not in {"127.0.0.1", "localhost", "::1"} and not PANEL_SECRET:
+        parser.error(
+            "Refusing to listen on a non-loopback host without PANEL_SECRET or JWT_SECRET."
+        )
 
     app.run(host=args.host, port=args.port, debug=False, threaded=True)

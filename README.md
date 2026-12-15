@@ -224,6 +224,11 @@ The panel listens on `http://127.0.0.1:5000` by default. You can also use the
 platform launchers directly: `web\scripts\start.bat` on Windows, or
 `bash web/scripts/start.sh` on Linux/macOS.
 
+The panel requires a JWT for API access. On loopback it bootstraps a token
+automatically; if you bind it to a non-loopback address, set `PANEL_SECRET` (or
+`JWT_SECRET`) first — the server refuses to start without a secret, and the
+browser prompts for it once per session.
+
 ---
 
 ## 📚 Documentation

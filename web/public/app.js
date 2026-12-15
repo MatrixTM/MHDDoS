@@ -2,23 +2,55 @@
 
 const API = '';
 let autoScroll = true;
-let jwtToken = localStorage.getItem('jwt_token') || '';
+let jwtToken = '';
+let tokenPromise = null;
+localStorage.removeItem('jwt_token');
+
+async function requestJwtToken(secret = '') {
+    const headers = {};
+    if (secret) headers['X-Panel-Secret'] = secret;
+    const res = await fetch(API + '/api/auth/token', {
+        method: 'POST',
+        headers,
+        credentials: 'same-origin',
+    });
+    if (res.status === 401) return {status: 401};
+    const data = await res.json();
+    if (data.success && data.token) {
+        jwtToken = data.token;
+    }
+    return data;
+}
 
 async function ensureJwtToken() {
     if (jwtToken) return jwtToken;
-    try {
-        const res = await fetch(API + '/api/auth/token', {method: 'POST'}).then(r => r.json());
-        if (res.success && res.token) {
-            jwtToken = res.token;
-            localStorage.setItem('jwt_token', jwtToken);
+    if (tokenPromise) return tokenPromise;
+    tokenPromise = (async () => {
+        try {
+            let res = await requestJwtToken(sessionStorage.getItem('panel_secret') || '');
+            if (res.status === 401) {
+                const secret = window.prompt('Panel secret required (PANEL_SECRET / JWT_SECRET):');
+                if (secret) {
+                    res = await requestJwtToken(secret);
+                    if (res.status === 401) {
+                        sessionStorage.removeItem('panel_secret');
+                    } else if (res.token) {
+                        sessionStorage.setItem('panel_secret', secret);
+                    }
+                }
+            }
+        } catch {
         }
-    } catch {
-    }
-    return jwtToken;
+        return jwtToken;
+    })().finally(() => {
+        tokenPromise = null;
+    });
+    return tokenPromise;
 }
 
 async function apiFetch(url, options = {}) {
     options.headers = options.headers || {};
+    options.credentials = options.credentials || 'same-origin';
     await ensureJwtToken();
     if (jwtToken) {
         options.headers['Authorization'] = 'Bearer ' + jwtToken;
@@ -27,13 +59,12 @@ async function apiFetch(url, options = {}) {
     let r = await fetch(API + url, options);
     if (r.status === 401 && !url.includes('/api/auth/')) {
         jwtToken = '';
-        localStorage.removeItem('jwt_token');
         await ensureJwtToken();
         if (jwtToken) {
             options.headers['Authorization'] = 'Bearer ' + jwtToken;
             options.headers['X-API-Key'] = jwtToken;
-            r = await fetch(API + url, options);
         }
+        r = await fetch(API + url, options);
     }
     return r;
 }
@@ -538,9 +569,11 @@ function addTermLine(time, text) {
     }
 }
 
-function connectSSE() {
-    const tokenParam = jwtToken ? '?token=' + encodeURIComponent(jwtToken) : '';
-    const es = new EventSource(API + '/api/logs/stream' + tokenParam);
+async function connectSSE() {
+    // EventSource cannot set headers; authenticate through the HttpOnly
+    // session cookie set by /api/auth/token instead of putting the JWT in the URL.
+    await ensureJwtToken();
+    const es = new EventSource(API + '/api/logs/stream');
     es.onmessage = e => {
         try {
             const d = JSON.parse(e.data);

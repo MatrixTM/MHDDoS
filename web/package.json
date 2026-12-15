@@ -3,7 +3,7 @@
   "version": "2.4.4",
   "private": true,
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "scripts": {
     "dev": "nodemon --watch src --ext ts --exec \"npx tsx\" src/server.ts",
@@ -12,18 +12,21 @@
     "serve": "node dist/server.js"
   },
   "dependencies": {
-    "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^26.6.11",
-    "cors": "^2.8.6",
     "express": "^5.3.0",
     "jsonwebtoken": "^9.0.3",
     "node-fetch": "^3.3.2",
-    "nodemon": "^3.1.14",
     "ts-node": "^10.9.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.14"
+  },
+  "overrides": {
+    "minimatch": "^11.0.8"
   },
   "allowScripts": {
     "esbuild@0.28.2": true
