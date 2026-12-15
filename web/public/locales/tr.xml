@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<translations lang="tr" name="T?rk?e">
+<translations lang="tr" name="Türkçe">
     <t id="nav.dashboard">Kontrol Paneli</t>
     <t id="nav.launch">Başlat</t>
     <t id="nav.tasks">Görevler</t>
@@ -39,7 +39,7 @@
     <t id="form.rpc">RPC</t>
     <t id="form.reflector">Yansıtıcı dosyası (AMP)</t>
     <t id="form.reflector.ph">reflectors/ntp.txt</t>
-    <t id="form.start">Ba?lat</t>
+    <t id="form.start">Başlat</t>
     <t id="form.starting">Başlatılıyor…</t>
     <t id="task.title">Aktif görevler</t>
     <t id="task.refresh">Yenile</t>
@@ -51,7 +51,7 @@
     <t id="col.method">Yöntem</t>
     <t id="col.target">Hedef</t>
     <t id="col.threads">İş Parçacıkları</t>
-    <t id="col.start">Ba?lang??</t>
+    <t id="col.start">Başlangıç</t>
     <t id="col.elapsed">Geçen Süre</t>
     <t id="col.status">Durum</t>
     <t id="tools.title">Tanılama araçları</t>
@@ -68,9 +68,9 @@
     <t id="term.autoscroll.on">Otomatik Kaydırma: AÇIK</t>
     <t id="term.autoscroll.off">Otomatik Kaydırma: KAPALI</t>
     <t id="dlg.stop_task.title">Süreci durdur</t>
-    <t id="dlg.stop_task.msg">G?rev &lt;code&gt;{0}&lt;/code&gt; sonland?r?ls?n m??</t>
+    <t id="dlg.stop_task.msg">Görev &lt;code&gt;{0}&lt;/code&gt; sonlandırılsın mı?</t>
     <t id="dlg.stop_all.title">Tümünü durdur</t>
-    <t id="dlg.stop_all.msg">&lt;strong&gt;T?m&lt;/strong&gt; aktif s?re?ler sonland?r?ls?n m??</t>
+    <t id="dlg.stop_all.msg">&lt;strong&gt;Tüm&lt;/strong&gt; aktif süreçler sonlandırılsın mı?</t>
     <t id="dlg.confirm">Onayla</t>
     <t id="dlg.cancel">İptal</t>
     <t id="dlg.ok">Tamam</t>

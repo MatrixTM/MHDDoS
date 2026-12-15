@@ -6,16 +6,21 @@
     },
     {
       "code": "es",
-      "name": "Espa?ol"
+      "name": "Español"
     },
     {
       "code": "pt",
-      "name": "Portugu?s"
+      "name": "Português"
     },
     {
       "code": "tr",
-      "name": "T?rk?e"
+      "name": "Türkçe"
+    },
+    {
+      "code": "fa",
+      "name": "فارسی",
+      "dir": "rtl"
     }
   ],
-  "note": "To add a new language: copy en.xml, rename to <code>.xml, translate all values, add an entry to this array."
+  "note": "To add a new language: copy en.xml, rename to <code>.xml, translate all values, add an entry to this array. Add \"dir\": \"rtl\" for right-to-left languages."
 }
