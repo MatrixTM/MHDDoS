@@ -1,5 +1,69 @@
 let autoScrollEnabled = true;
 let methodsData = {layer7: [], layer4: [], amplification: [], socks_types: []};
+let jwtToken = "";
+let tokenPromise = null;
+localStorage.removeItem("jwt_token");
+
+async function requestJwtToken(secret = "") {
+    const headers = {};
+    if (secret) headers["X-Panel-Secret"] = secret;
+    const res = await fetch("/api/auth/token", {
+        method: "POST",
+        headers,
+        credentials: "same-origin"
+    });
+    if (res.status === 401) return {status: 401};
+    const data = await res.json();
+    if (data.success && data.token) jwtToken = data.token;
+    return data;
+}
+
+async function ensureJwtToken() {
+    if (jwtToken) return jwtToken;
+    if (tokenPromise) return tokenPromise;
+    tokenPromise = (async () => {
+        try {
+            let res = await requestJwtToken(sessionStorage.getItem("panel_secret") || "");
+            if (res.status === 401) {
+                const secret = window.prompt("Segredo do painel (PANEL_SECRET / JWT_SECRET):");
+                if (secret) {
+                    res = await requestJwtToken(secret);
+                    if (res.status === 401) {
+                        sessionStorage.removeItem("panel_secret");
+                    } else if (res.token) {
+                        sessionStorage.setItem("panel_secret", secret);
+                    }
+                }
+            }
+        } catch {
+        }
+        return jwtToken;
+    })().finally(() => {
+        tokenPromise = null;
+    });
+    return tokenPromise;
+}
+
+async function apiFetch(url, options = {}) {
+    options.headers = options.headers || {};
+    options.credentials = options.credentials || "same-origin";
+    await ensureJwtToken();
+    if (jwtToken) {
+        options.headers["Authorization"] = "Bearer " + jwtToken;
+        options.headers["X-API-Key"] = jwtToken;
+    }
+    let res = await fetch(url, options);
+    if (res.status === 401 && !url.includes("/api/auth/")) {
+        jwtToken = "";
+        await ensureJwtToken();
+        if (jwtToken) {
+            options.headers["Authorization"] = "Bearer " + jwtToken;
+            options.headers["X-API-Key"] = jwtToken;
+        }
+        res = await fetch(url, options);
+    }
+    return res;
+}
 
 document.addEventListener("DOMContentLoaded", () => {
     initTheme();
@@ -88,7 +152,7 @@ function switchTab(tabId) {
 }
 
 function fetchMethods() {
-    fetch("/api/methods")
+    apiFetch("/api/methods")
         .then((res) => res.json())
         .then((data) => {
             methodsData = data;
@@ -164,7 +228,7 @@ function updateFormVisibility() {
 
 function initStatsPolling() {
     const updateStats = () => {
-        fetch("/api/system/stats")
+        apiFetch("/api/system/stats")
             .then((res) => res.json())
             .then((data) => {
                 document.getElementById("cpuStat").textContent = `${data.cpu_percent}%`;
@@ -188,7 +252,7 @@ function initStatsPolling() {
 }
 
 function fetchFilesInfo() {
-    fetch("/api/files/info")
+    apiFetch("/api/files/info")
         .then((res) => res.json())
         .then((data) => {
             document.getElementById("uaCount").textContent = data.useragents_count.toLocaleString();
@@ -200,7 +264,7 @@ function fetchFilesInfo() {
 
 function initAttacksPolling() {
     const updateAttacks = () => {
-        fetch("/api/attacks/active")
+        apiFetch("/api/attacks/active")
             .then((res) => res.json())
             .then((data) => {
                 renderAttacksTable(data);
@@ -252,7 +316,7 @@ function renderAttacksTable(attacks) {
 }
 
 function stopAttack(id) {
-    fetch("/api/attacks/stop", {
+    apiFetch("/api/attacks/stop", {
         method: "POST",
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify({id: id})
@@ -264,7 +328,8 @@ function stopAttack(id) {
         .catch((err) => console.error(err));
 }
 
-function initLogStream() {
+async function initLogStream() {
+    await ensureJwtToken();
     const evtSource = new EventSource("/api/logs/stream");
     const fullTerminal = document.getElementById("fullTerminalBody");
     const quickLog = document.getElementById("dashboardQuickLog");
@@ -371,7 +436,7 @@ function handleAttackSubmit(e) {
     startBtn.disabled = true;
     startBtn.textContent = "Iniciando...";
 
-    fetch("/api/attacks/start", {
+    apiFetch("/api/attacks/start", {
         method: "POST",
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify(payload)
@@ -413,7 +478,7 @@ function handleRunTool() {
     resultCard.textContent = "Executando requisição, aguarde...";
     runBtn.disabled = true;
 
-    fetch(`/api/tools/${tool}`, {
+    apiFetch(`/api/tools/${tool}`, {
         method: "POST",
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify({target: target})
