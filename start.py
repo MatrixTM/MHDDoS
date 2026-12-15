@@ -257,6 +257,12 @@ DEFAULT_REFERERS = [
 EXIT_WORDS = {"E", "EXIT", "Q", "QUIT", "LOGOUT", "CLOSE"}
 VALID_PROXY_TYPES = {0, 1, 4, 5, 6}
 
+# A short timeout keeps dead targets from blocking workers forever, but it must
+# still leave room for a real TCP connect and TLS handshake on high-latency
+# links. The old 0.9s value made slow-but-working HTTPS targets fail with
+# "handshake operation timed out" (see issue #756).
+CONNECT_TIMEOUT = 4.0
+
 
 def die(*message: object, code: int = 1) -> Never:
     """Log an error and terminate with ``code``."""
@@ -773,7 +779,7 @@ class Layer4(FloodWorker):
         connected = False
         try:
             sock.setsockopt(IPPROTO_TCP, TCP_NODELAY, 1)
-            sock.settimeout(0.9)
+            sock.settimeout(CONNECT_TIMEOUT)
             sock.connect(self._target)
             connected = True
         finally:
@@ -993,11 +999,9 @@ def detect_minecraft_protocol(target: str, port: int, default: int) -> int:
 
 
 def _wrap_tls(sock: socket, hostname: str) -> socket:
-    context = _SSL_CONTEXT
-    context.minimum_version = TLSVersion.TLSv1_2
-    context.check_hostname = False
-    context.verify_mode = CERT_NONE
-    return context.wrap_socket(
+    # The context is configured once at import time. Mutating it from every
+    # worker thread is unnecessary and racy.
+    return _SSL_CONTEXT.wrap_socket(
         sock,
         server_hostname=hostname,
         server_side=False,
@@ -1146,7 +1150,7 @@ class HttpFlood(FloodWorker):
         connected = False
         try:
             sock.setsockopt(IPPROTO_TCP, TCP_NODELAY, 1)
-            sock.settimeout(0.9)
+            sock.settimeout(CONNECT_TIMEOUT)
             sock.connect(address or self._raw_target)
             if self._target.scheme.lower() == "https":
                 server_hostname = address[0] if address else self._target.host
