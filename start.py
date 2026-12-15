@@ -282,9 +282,19 @@ def load_config() -> dict:
 
 def resolve_host(host: str) -> str:
     try:
-        return gethostbyname(host)
+        resolved = gethostbyname(host)
     except OSError as exc:
         die(f"Cannot resolve hostname {host}: {exc}")
+    try:
+        if not ip_address(resolved).is_global:
+            logger.warning(
+                "Target %s resolved to non-public address %s; check DNS/hosts before testing.",
+                host,
+                resolved,
+            )
+    except ValueError:
+        pass
+    return resolved
 
 
 def local_ip() -> str:

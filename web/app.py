@@ -165,10 +165,11 @@ def _validate_public_url(raw: str) -> Optional[str]:
         hostname = _validate_hostname(parsed.hostname or "")
         if not hostname or _is_private_or_loopback(hostname):
             return None
+        host_part = f"[{hostname}]" if ":" in hostname else hostname
         port_part = f":{parsed.port}" if parsed.port else ""
         path_part = parsed.path if parsed.path else "/"
         query_part = f"?{parsed.query}" if parsed.query else ""
-        return f"{scheme}://{hostname}{port_part}{path_part}{query_part}"
+        return f"{scheme}://{host_part}{port_part}{path_part}{query_part}"
     except Exception:
         return None
 
