@@ -11,6 +11,7 @@ The script is intentionally a single file: it is executed directly with
 import argparse
 import importlib
 import os
+import ssl
 import sys
 from base64 import b64encode
 from collections.abc import Callable, Iterator
@@ -39,7 +40,6 @@ from socket import (
     gethostname,
     socket,
 )
-from ssl import CERT_NONE, PROTOCOL_TLS_CLIENT, SSLContext, TLSVersion
 from struct import pack
 from subprocess import run
 from threading import Event, Lock, Thread
@@ -309,11 +309,18 @@ def local_ip() -> str:
 
 LOCAL_IP = local_ip()
 
-# Verification is disabled by design; one context is reused for all connections.
-_SSL_CONTEXT = SSLContext(PROTOCOL_TLS_CLIENT)
-_SSL_CONTEXT.check_hostname = False
-_SSL_CONTEXT.verify_mode = CERT_NONE
-_SSL_CONTEXT.minimum_version = TLSVersion.TLSv1_2
+
+def _create_ssl_context() -> ssl.SSLContext:
+    """Build the shared TLS client context (verification is disabled by design)."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    return context
+
+
+# Built once and reused by all worker threads.
+_SSL_CONTEXT = _create_ssl_context()
 
 
 def read_wordlist(path: Path, label: str) -> set[str]:
