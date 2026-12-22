@@ -14,13 +14,13 @@
   "dependencies": {
     "@types/express": "^5.0.6",
     "@types/jsonwebtoken": "^9.0.10",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "express": "^5.3.0",
     "jsonwebtoken": "^9.0.3",
     "node-fetch": "^3.3.2",
     "ts-node": "^10.9.2",
-    "tsx": "^4.23.15",
-    "typescript": "^7.0.2"
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2"
   },
   "devDependencies": {
     "nodemon": "^3.1.14"
